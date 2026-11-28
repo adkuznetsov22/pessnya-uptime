@@ -1,0 +1,42 @@
+name: uptime
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check pessnya.pro
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_IDS: ${{ secrets.ADMIN_CHAT_IDS }}
+        run: |
+          fail=""
+          check() {
+            url="$1"; expect="$2"
+            for i in 1 2 3; do
+              code=$(curl -s -o /tmp/body -m 20 -w "%{http_code}" "$url" || echo 000)
+              if [ "$code" = "$expect" ]; then return 0; fi
+              sleep 15
+            done
+            fail="$fail\n• $url → HTTP $code"
+            return 1
+          }
+          check "https://pessnya.pro/api/health" 200 || true
+          if [ -z "$fail" ]; then grep -q '"db":true' /tmp/body || fail="$fail\n• /api/health: db не отвечает"; fi
+          check "https://pessnya.pro/" 200 || true
+          check "https://pessnya.pro/app/" 200 || true
+          if [ -n "$fail" ]; then
+            text=$(printf "🚨 PESSNYA недоступен (внешний монитор):$fail")
+            for id in $(echo "$CHAT_IDS" | tr ',' ' '); do
+              curl -s -m 20 "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" --data-urlencode "chat_id=$id" --data-urlencode "text=$text" > /dev/null
+            done
+            exit 1
+          fi
+          echo "all ok"
